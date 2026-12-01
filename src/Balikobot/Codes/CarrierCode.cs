@@ -14,6 +14,10 @@ public readonly record struct CarrierCode
     /// <summary>Gets the wire value of the code.</summary>
     public string Value { get; }
 
+    /// <summary>The DSV code. It replaces the former DB Schenker slug; the provider retires <c>/dbschenker/*</c> on 2027-09-18.</summary>
+    public static readonly CarrierCode DSV = new("dsv");
+    /// <summary>The former DB Schenker code. Deprecated alias of <see cref="DSV"/>.</summary>
+    public static readonly CarrierCode DBSCHENKER = DSV;
     /// <summary>The PPL code.</summary>
     public static readonly CarrierCode PPL = new("ppl");
     /// <summary>The DPD code.</summary>
@@ -66,6 +70,10 @@ public readonly record struct CarrierCode
             return false;
         }
         var normalized = value.Trim().ToLowerInvariant();
+        if (normalized == "dbschenker")
+        {
+            normalized = DSV.Value;
+        }
         if (!IsValid(normalized))
         {
             return false;

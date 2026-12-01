@@ -7,6 +7,8 @@ public class CodesTests
     [Fact]
     public void ConstantsExposeTheWireValues()
     {
+        Assert.Equal("dsv", CarrierCode.DSV.Value);
+        Assert.Equal(CarrierCode.DSV, CarrierCode.DBSCHENKER);
         Assert.Equal("ppl", CarrierCode.PPL.Value);
         Assert.Equal("ulozenka", CarrierCode.ULOZENKA.Value);
         Assert.Equal("CZK", CurrencyCode.CZK.Value);
@@ -22,6 +24,7 @@ public class CodesTests
     public void ParseNormalizesCustomValues()
     {
         Assert.Equal("mycarrier99", CarrierCode.Parse(" MyCarrier99 ").Value);
+        Assert.Equal(CarrierCode.DSV, CarrierCode.Parse(" DBSChenker "));
         Assert.Equal("EUR", CurrencyCode.Parse(" eur ").Value);
         Assert.Equal("DE", CountryCode.Parse(" de ").Value);
     }

@@ -85,7 +85,7 @@ Carrier, currency and country values are typed, not plain strings. The
 
 | Type | Format | Common constants |
 | --- | --- | --- |
-| `CarrierCode` | `^[a-z0-9]{2,32}$` | `PPL`, `DPD`, `DPDCZ`, `DPDSK`, `GEIS`, `GLS`, `INTIME`, `CP`, `CESKAPOSTA`, `BALIKOVNA`, `ZASILKOVNA`, `SP`, `ULOZENKA` |
+| `CarrierCode` | `^[a-z0-9]{2,32}$` | `DSV`, `PPL`, `DPD`, `DPDCZ`, `DPDSK`, `GEIS`, `GLS`, `INTIME`, `CP`, `CESKAPOSTA`, `BALIKOVNA`, `ZASILKOVNA`, `SP`, `ULOZENKA` |
 | `CurrencyCode` | ISO 4217 `^[A-Z]{3}$` | `CZK`, `EUR`, `USD`, `GBP`, `PLN`, `HUF`, `RON`, `BGN`, `HRK`, `CHF`, `NOK`, `SEK`, `DKK` |
 | `CountryCode` | ISO 3166-1 alpha-2 `^[A-Z]{2}$` | EU member states plus `GB`, `CH`, `NO`, `IS`, `LI`, `UA`, `RS`, `BA`, `ME`, `MK`, `AL`, `TR`, `US`, `CA` |
 
@@ -105,6 +105,24 @@ JSON form stays a plain string, so the wire contract does not change.
 ADD still accepts only `CurrencyCode.CZK` and `CurrencyCode.EUR` as
 `CodCurrency`. The carriers require one of those two values. The client rejects
 other well-formed currency codes before the request.
+
+### DSV replaces DB Schenker
+
+Balíkobot retires `/dbschenker/*` on 2027-09-18. The `/dsv/*` URL set has the
+same attributes and behavior. `CarrierCode.DSV` is the new code;
+`CarrierCode.DBSCHENKER` is a deprecated alias, and
+`CarrierCode.Parse("dbschenker")` normalizes to `dsv`.
+
+### Pošta bez hranic from 2027-01-01
+
+- Use `BranchesAsync` for pickup points; deleted places disappear within
+  hours.
+- `ResolveBranchId` returns the real branch ID for Česká pošta service `10`
+  (Balík na poštu). Its other services and Slovenská pošta keep the branch ZIP.
+- Unsupported service, country, COD and add-on combinations are rejected by
+  the provider. Use `ActivatedServicesAsync`, `CountriesAsync` and
+  `BranchesAsync` for the current offer instead of caching it permanently.
+- A pickup point must be in the recipient country.
 
 ## Errors
 

@@ -401,6 +401,9 @@ public class ShipmentTests
         Assert.Equal("123", BalikobotClient.ResolveBranchId(CarrierCode.PPL, "1", "KM123", ""));
         Assert.Equal("456", BalikobotClient.ResolveBranchId(CarrierCode.PPL, "1", "456", ""));
         Assert.Equal("13000", BalikobotClient.ResolveBranchId(CarrierCode.CP, "NP", "BR-1", "130 00"));
+        Assert.Equal("1078", BalikobotClient.ResolveBranchId(CarrierCode.CP, "10", "1078", "130 00"));
+        Assert.Equal("13000", BalikobotClient.ResolveBranchId(CarrierCode.CP, "9", "1078", "130 00"));
+        Assert.Equal("branch-1", BalikobotClient.ResolveBranchId(CarrierCode.DSV, "1", "branch-1", "130 00"));
         Assert.Equal("81101", BalikobotClient.ResolveBranchId(CarrierCode.SP, "NP", "BR-1", "811 01"));
         Assert.Equal("13000", BalikobotClient.ResolveBranchId(CarrierCode.ULOZENKA, "CP_NP", "BR-1", "130 00"));
         Assert.Equal("BR-1", BalikobotClient.ResolveBranchId(CarrierCode.ULOZENKA, "OTHER", "BR-1", "130 00"));

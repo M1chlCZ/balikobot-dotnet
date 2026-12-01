@@ -202,7 +202,7 @@ public sealed class BalikobotClient : IDisposable
         return branches;
     }
 
-    /// <summary>Derives the branch id that ADD expects from a stored branch of a carrier. Česká pošta and Slovenská pošta use the branch ZIP without spaces. The Uloženka CP_NP service does the same. PPL strips the KM prefix, and every other carrier uses the stored branch id unchanged.</summary>
+    /// <summary>Derives the branch id that ADD expects from a stored branch of a carrier. Česká pošta service 10 (Balík na poštu) requires the real branch id since 2027-01-01; its other services and Slovenská pošta use the branch ZIP without spaces. The Uloženka CP_NP service does the same. PPL strips the KM prefix, and every other carrier uses the stored branch id unchanged.</summary>
     /// <param name="carrier">The carrier code.</param>
     /// <param name="service">The carrier service code.</param>
     /// <param name="branchId">The stored branch identifier.</param>
@@ -212,7 +212,14 @@ public sealed class BalikobotClient : IDisposable
     {
         var id = branchId ?? string.Empty;
         var zip = branchZip ?? string.Empty;
-        if (carrier == CarrierCode.CP || carrier == CarrierCode.SP)
+        if (carrier == CarrierCode.CP)
+        {
+            return service == "10"
+                ? id
+                : zip.Replace(" ", string.Empty, StringComparison.Ordinal);
+        }
+
+        if (carrier == CarrierCode.SP)
         {
             return zip.Replace(" ", string.Empty, StringComparison.Ordinal);
         }
