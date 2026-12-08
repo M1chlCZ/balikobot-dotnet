@@ -9,6 +9,11 @@ internal static class BranchWire
     private const int BranchFieldLimit = 200;
     private const int ZipLimit = 16;
 
+    /// <summary>
+    /// Builds the BRANCHES route. Balíkobot retires the separate ZIPCODES
+    /// method on 2027-02-01; branch and postal-code data must keep coming
+    /// from BRANCHES.
+    /// </summary>
     internal static (string Path, bool FilterCountry) BranchesPath(
         CarrierCode carrier,
         string service,
