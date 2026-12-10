@@ -14,6 +14,12 @@ public sealed class BalikobotException : Exception
         RetryAfter = retryAfter;
     }
 
+    internal BalikobotException(BalikobotError error, string message, Exception innerException)
+        : base(message, innerException)
+    {
+        Error = error;
+    }
+
     /// <summary>Gets the error classification.</summary>
     public BalikobotError Error { get; }
 

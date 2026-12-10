@@ -670,6 +670,44 @@ public sealed class BalikobotClient : IDisposable
         return await ShipmentWire.DownloadLabelAsync(this, labelUrl, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Streams the body of a provider label URL into a destination stream and returns the file name and the declared media type of the body.</summary>
+    /// <remarks>
+    /// The label URL must pass the label host allowlist before the client sends the request. The body
+    /// must declare a PDF or ZPL media type and start with the matching magic prefix, which the client
+    /// validates before the first byte reaches the destination. The body stops at the fixed 4 MiB label
+    /// limit. A rejected host, media type or prefix writes nothing. A cap violation or a mid-stream
+    /// failure can leave partial output, so use <see cref="DownloadLabelAsync"/> when the output must be
+    /// all-or-nothing. A destination failure is reported as <see cref="BalikobotError.Write"/>.
+    /// </remarks>
+    /// <param name="labelUrl">The provider label URL.</param>
+    /// <param name="destination">The writable stream that receives the body.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The file name and the declared media type of the streamed label.</returns>
+    /// <exception cref="BalikobotException">
+    /// The request is invalid (<see cref="BalikobotError.InvalidRequest"/>), the provider permanently
+    /// rejected the request (<see cref="BalikobotError.Rejected"/>), the provider is temporarily
+    /// unavailable (<see cref="BalikobotError.Unavailable"/>), the provider answer violates the protocol
+    /// (<see cref="BalikobotError.InvalidResponse"/>), or the destination failed
+    /// (<see cref="BalikobotError.Write"/>).
+    /// </exception>
+    public async Task<LabelDownload> DownloadLabelToAsync(
+        string labelUrl,
+        Stream destination,
+        CancellationToken cancellationToken = default)
+    {
+        if (labelUrl is null ||
+            destination is null ||
+            !destination.CanWrite ||
+            !Wire.ValidLabelUrl(this, labelUrl))
+        {
+            throw ShipmentWire.Error(BalikobotError.InvalidRequest);
+        }
+
+        return await ShipmentWire
+            .StreamLabelAsync(this, labelUrl, false, destination, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     /// <summary>Requests fresh labels of one or more packages that have not entered ORDER yet and downloads them in one step. A single package id returns a PDF or ZPL body; several package ids return a ZIP archive. The client accepts 1 to 1000 package ids per request and applies the label host allowlist and the fixed 4 MiB label limit.</summary>
     /// <param name="carrier">The carrier code.</param>
     /// <param name="packageIds">The Balíkobot package references, 1 to 1000 entries.</param>
@@ -685,6 +723,56 @@ public sealed class BalikobotClient : IDisposable
         CarrierCode carrier,
         IReadOnlyList<string> packageIds,
         CancellationToken cancellationToken = default)
+    {
+        var labelUrl = await RequestBatchLabelUrlAsync(carrier, packageIds, cancellationToken)
+            .ConfigureAwait(false);
+        return await ShipmentWire
+            .FetchLabelAsync(this, labelUrl, packageIds.Count > 1, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Requests fresh labels of one or more packages that have not entered ORDER yet and streams them into a destination stream. A single package id returns a PDF or ZPL body; several package ids return a ZIP archive. The client accepts 1 to 1000 package ids per request and applies the label host allowlist, the magic prefix check and the fixed 4 MiB label limit.</summary>
+    /// <remarks>
+    /// The label host allowlist and the magic prefix check run before the first byte reaches the
+    /// destination, and the body stops at the fixed 4 MiB label limit. A rejected host, media type or
+    /// prefix writes nothing. A cap violation or a mid-stream failure can leave partial output, so use
+    /// <see cref="DownloadBatchLabelsAsync"/> when the output must be all-or-nothing. A destination
+    /// failure is reported as <see cref="BalikobotError.Write"/>.
+    /// </remarks>
+    /// <param name="carrier">The carrier code.</param>
+    /// <param name="packageIds">The Balíkobot package references, 1 to 1000 entries.</param>
+    /// <param name="destination">The writable stream that receives the body.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The file name and the declared media type of the streamed label or archive.</returns>
+    /// <exception cref="BalikobotException">
+    /// The request is invalid (<see cref="BalikobotError.InvalidRequest"/>), the provider permanently
+    /// rejected the request (<see cref="BalikobotError.Rejected"/>), the provider is temporarily
+    /// unavailable (<see cref="BalikobotError.Unavailable"/>), the provider answer violates the protocol
+    /// (<see cref="BalikobotError.InvalidResponse"/>), or the destination failed
+    /// (<see cref="BalikobotError.Write"/>).
+    /// </exception>
+    public async Task<LabelDownload> DownloadBatchLabelsToAsync(
+        CarrierCode carrier,
+        IReadOnlyList<string> packageIds,
+        Stream destination,
+        CancellationToken cancellationToken = default)
+    {
+        if (destination is null || !destination.CanWrite)
+        {
+            throw ShipmentWire.Error(BalikobotError.InvalidRequest);
+        }
+
+        var labelUrl = await RequestBatchLabelUrlAsync(carrier, packageIds, cancellationToken)
+            .ConfigureAwait(false);
+        return await ShipmentWire
+            .StreamLabelAsync(this, labelUrl, packageIds.Count > 1, destination, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<string> RequestBatchLabelUrlAsync(
+        CarrierCode carrier,
+        IReadOnlyList<string> packageIds,
+        CancellationToken cancellationToken)
     {
         if (carrier.Value is not { } carrierCode ||
             !CarrierCode.IsValid(carrierCode) ||
@@ -737,9 +825,7 @@ public sealed class BalikobotClient : IDisposable
             throw ShipmentWire.Error(BalikobotError.InvalidResponse);
         }
 
-        return await ShipmentWire
-            .FetchLabelAsync(this, labelUrl, packageIds.Count > 1, cancellationToken)
-            .ConfigureAwait(false);
+        return labelUrl;
     }
 
     /// <summary>Gets the latest provider tracking status of one package. The call is read-only, so transport failures are safe to retry.</summary>

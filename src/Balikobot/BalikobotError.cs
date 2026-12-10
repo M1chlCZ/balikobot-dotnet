@@ -21,4 +21,6 @@ public enum BalikobotError
     Config,
     /// <summary>A typed code value is malformed.</summary>
     InvalidCode,
+    /// <summary>The destination stream failed during a streaming label download and owns the partial output.</summary>
+    Write,
 }

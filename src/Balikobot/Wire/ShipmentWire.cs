@@ -11,6 +11,8 @@ internal static class ShipmentWire
     internal const int AddFieldLimit = 255;
     internal const int LabelResponseLimit = 4 * 1024 * 1024;
     internal const int LabelsPackageLimit = 1000;
+    private const int LabelFilenameLimit = 255;
+    private const int LabelStreamBufferSize = 32 * 1024;
 
     internal readonly record struct AddEntry(
         string Eid,
@@ -478,6 +480,24 @@ internal static class ShipmentWire
         bool multiple,
         CancellationToken cancellationToken)
     {
+        using var body = new MemoryStream();
+        var download = await StreamLabelAsync(client, labelUrl, multiple, body, cancellationToken)
+            .ConfigureAwait(false);
+        return new DownloadedLabel(body.ToArray(), download.MediaType);
+    }
+
+    internal static async Task<LabelDownload> StreamLabelAsync(
+        BalikobotClient client,
+        string labelUrl,
+        bool multiple,
+        Stream destination,
+        CancellationToken cancellationToken)
+    {
+        if (!Wire.ValidLabelUrl(client, labelUrl))
+        {
+            throw Error(BalikobotError.InvalidRequest);
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Get, labelUrl);
         HttpResponseMessage response;
         try
@@ -517,38 +537,10 @@ internal static class ShipmentWire
                 throw Error(BalikobotError.InvalidResponse);
             }
 
-            byte[] body;
-            try
-            {
-                body = await Wire.ReadLimitedBodyAsync(response.Content, LabelResponseLimit, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (RequestFailureException exception)
-            {
-                throw Error(exception.Kind == RequestFailureKind.BodyLimit
-                    ? BalikobotError.InvalidResponse
-                    : BalikobotError.Unavailable);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                throw Error(BalikobotError.Unavailable);
-            }
-
             var pdf = string.Equals(mediaType, "application/pdf", StringComparison.OrdinalIgnoreCase);
             var zpl = string.Equals(mediaType, "application/zpl", StringComparison.OrdinalIgnoreCase);
             var zip = string.Equals(mediaType, "application/zip", StringComparison.OrdinalIgnoreCase);
             if (multiple ? !zip : !pdf && !zpl)
-            {
-                throw Error(BalikobotError.InvalidResponse);
-            }
-
-            if (body.Length == 0)
-            {
-                throw Error(BalikobotError.InvalidResponse);
-            }
-
-            var prefix = zip ? "PK"u8 : pdf ? "%PDF-"u8 : "^X"u8;
-            if (!body.AsSpan().StartsWith(prefix))
             {
                 throw Error(BalikobotError.InvalidResponse);
             }
@@ -558,8 +550,186 @@ internal static class ShipmentWire
                 : pdf
                     ? "application/pdf"
                     : "application/zpl";
-            return new DownloadedLabel(body, canonicalType);
+            byte[] prefix = zip ? "PK"u8.ToArray() : pdf ? "%PDF-"u8.ToArray() : "^X"u8.ToArray();
+            var filename = LabelFilename(response, labelUrl, canonicalType);
+
+            await using var body = await OpenLabelBodyAsync(response, cancellationToken).ConfigureAwait(false);
+            var head = new byte[prefix.Length];
+            var filled = 0;
+            while (filled < head.Length)
+            {
+                var read = await ReadLabelAsync(body, head.AsMemory(filled), cancellationToken)
+                    .ConfigureAwait(false);
+                if (read == 0)
+                {
+                    throw Error(BalikobotError.InvalidResponse);
+                }
+
+                filled += read;
+            }
+
+            if (!head.AsSpan().SequenceEqual(prefix))
+            {
+                throw Error(BalikobotError.InvalidResponse);
+            }
+
+            await WriteLabelAsync(destination, head, cancellationToken).ConfigureAwait(false);
+
+            var written = head.Length;
+            var buffer = new byte[LabelStreamBufferSize];
+            while (true)
+            {
+                var read = await ReadLabelAsync(body, buffer, cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                if (written + read > LabelResponseLimit)
+                {
+                    throw Error(BalikobotError.InvalidResponse);
+                }
+
+                await WriteLabelAsync(destination, buffer.AsMemory(0, read), cancellationToken)
+                    .ConfigureAwait(false);
+                written += read;
+            }
+
+            return new LabelDownload(filename, canonicalType);
         }
+    }
+
+    private static async Task<Stream> OpenLabelBodyAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw Error(BalikobotError.Unavailable);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException)
+        {
+            throw Error(BalikobotError.Unavailable);
+        }
+    }
+
+    private static async ValueTask<int> ReadLabelAsync(
+        Stream body,
+        Memory<byte> buffer,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await body.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw Error(BalikobotError.Unavailable);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException)
+        {
+            throw Error(BalikobotError.Unavailable);
+        }
+    }
+
+    private static async Task WriteLabelAsync(
+        Stream destination,
+        ReadOnlyMemory<byte> buffer,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await destination.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is IOException or NotSupportedException or ObjectDisposedException)
+        {
+            throw new BalikobotException(
+                BalikobotError.Write,
+                "balikobot: destination writer failed: " + exception.Message,
+                exception);
+        }
+    }
+
+    private static string LabelFilename(HttpResponseMessage response, string labelUrl, string mediaType)
+    {
+        if (response.Content.Headers.TryGetValues("Content-Disposition", out var values) &&
+            values.FirstOrDefault() is { } disposition &&
+            DispositionFilename(disposition) is { } fromHeader)
+        {
+            return fromHeader;
+        }
+
+        return UrlFilename(labelUrl) ?? DefaultLabelFilename(mediaType);
+    }
+
+    private static string? DispositionFilename(string value)
+    {
+        foreach (var parameter in value.Split(';').Skip(1))
+        {
+            var separator = parameter.IndexOf('=');
+            if (separator < 0 ||
+                !parameter[..separator].Trim().Equals("filename", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var raw = parameter[(separator + 1)..].Trim();
+            if (raw.Length >= 2 && raw[0] == '"' && raw[^1] == '"')
+            {
+                raw = raw[1..^1];
+            }
+
+            return SafeFilename(raw);
+        }
+
+        return null;
+    }
+
+    private static string? UrlFilename(string labelUrl)
+    {
+        if (!Uri.TryCreate(labelUrl, UriKind.Absolute, out var uri) ||
+            uri.AbsolutePath.EndsWith('/') ||
+            uri.Segments.Length == 0)
+        {
+            return null;
+        }
+
+        return SafeFilename(uri.Segments[^1]);
+    }
+
+    private static string? SafeFilename(string value)
+    {
+        var trimmed = value.Trim();
+        var separator = trimmed.LastIndexOfAny(['/', '\\']);
+        var name = separator < 0 ? trimmed : trimmed[(separator + 1)..];
+        if (name.Length == 0 ||
+            name == "." ||
+            name == ".." ||
+            Encoding.UTF8.GetByteCount(name) > LabelFilenameLimit ||
+            name.Any(char.IsControl))
+        {
+            return null;
+        }
+
+        return name;
+    }
+
+    private static string DefaultLabelFilename(string mediaType)
+    {
+        return mediaType switch
+        {
+            "application/zpl" => "label.zpl",
+            "application/zip" => "labels.zip",
+            _ => "label.pdf",
+        };
     }
 
     private static bool TryReadStatus(JsonElement element, out int? status)
@@ -726,6 +896,7 @@ internal static class ShipmentWire
             BalikobotError.Unavailable => "balikobot: temporarily unavailable",
             BalikobotError.Ambiguous => "balikobot: request outcome is unknown",
             BalikobotError.CarrierOutage => "balikobot: carrier reported an error during ADD",
+            BalikobotError.Write => "balikobot: destination writer failed",
             _ => "balikobot: invalid provider response",
         };
     }

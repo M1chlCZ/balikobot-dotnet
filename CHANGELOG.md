@@ -1,3 +1,20 @@
+## [0.4.0] - 2026-12-19
+
+### Added
+
+- `DownloadLabelToAsync` and `DownloadBatchLabelsToAsync` stream a label body
+  into a destination stream and return a `LabelDownload` with the file name and
+  the declared media type. The label host allowlist and the magic prefix check
+  run before the first byte, the fixed 4 MiB label limit is enforced while the
+  body arrives, and a destination failure is reported as
+  `BalikobotError.Write` with the original exception in `InnerException`.
+- The `LabelDownload` type and the `BalikobotError.Write` member.
+
+### Changed
+
+- `DownloadLabelAsync` and `DownloadBatchLabelsAsync` keep their signatures and
+  read the body through the streaming path into an owned buffer.
+
 ## [0.3.1] - 2026-12-08
 
 ### Changed

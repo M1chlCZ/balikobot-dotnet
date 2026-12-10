@@ -2,7 +2,8 @@
 
 Balikobot is a .NET client for the Balíkobot shipping API v2. It uses only the
 base class library and covers branches, packages, labels, batch labels,
-tracking, tracking webhooks, pickup orders and account capabilities.
+streaming label downloads, tracking, tracking webhooks, pickup orders and
+account capabilities.
 
 ## Install
 
@@ -65,7 +66,9 @@ Console.WriteLine(status.StatusText);
 | `LabelsAsync` | `POST /{carrier}/labels` | Gets a fresh label URL for one package |
 | `OrderViewLabelsAsync` | `GET /{carrier}/orderview/{order_id}` | Gets the label URL of a closed order |
 | `DownloadLabelAsync` | `GET` the label URL | Downloads the label body |
+| `DownloadLabelToAsync` | `GET` the label URL | Streams the label body into a destination stream |
 | `DownloadBatchLabelsAsync` | `POST /{carrier}/labels` | Gets and downloads the labels of one or more packages |
+| `DownloadBatchLabelsToAsync` | `POST /{carrier}/labels` | Gets and streams the labels of one or more packages |
 | `TrackStatusAsync` | `POST /{carrier}/trackstatus` | Reads the tracking status of one package |
 | `OrderBatchAsync` | `POST /{carrier}/order` | Hands one package to the carrier batch |
 | `DropPackageAsync` | `POST /{carrier}/drop` | Removes one package before ORDER |
@@ -146,6 +149,7 @@ statement or an `if` statement.
 | `Ambiguous` | A mutating call can have reached the provider. | Reconcile with `OverviewAsync`. Then retry. |
 | `CarrierOutage` | The carrier reported an error for the `eid` during `AddPackageAsync`, so the package may exist. | Reconcile with `OverviewAsync`. Then retry. |
 | `InvalidResponse` | The answer violates the protocol. | Inspect the provider. Do not retry blindly. |
+| `Write` | The destination stream failed during a streaming label download. | Inspect the destination. The stream owns the partial output. |
 | `Config` | The client configuration is not valid. | Correct the configuration. |
 | `InvalidCode` | A typed code value is malformed. | Correct the code. |
 
@@ -167,7 +171,8 @@ The client never retries a request. The caller controls the retry policy.
 
 The client reads every JSON body with a hard limit of 8 MiB. Set
 `BalikobotConfig.MaxResponseBytes` to change the limit. Label and batch label
-downloads use a fixed limit of 4 MiB. The client refuses redirects and checks
+downloads use a fixed limit of 4 MiB. The streaming methods apply the same
+label limit while the body arrives. The client refuses redirects and checks
 the response `Content-Type` before it decodes the body.
 
 ## Custom HTTP client
@@ -212,6 +217,32 @@ per request.
 var labels = await client.DownloadBatchLabelsAsync(CarrierCode.PPL, [result.PackageId, secondPackageId]);
 await File.WriteAllBytesAsync(labels.MediaType == "application/zip" ? "labels.zip" : "label.pdf", labels.Bytes);
 ```
+
+## Streaming labels
+
+`DownloadLabelToAsync` and `DownloadBatchLabelsToAsync` stream a label body into
+a destination stream instead of returning a byte array. They keep every safety
+property of the buffered calls: the label host allowlist, the declared media
+type, the PDF, ZPL and ZIP magic prefix check and the fixed 4 MiB label limit.
+The host allowlist and the prefix check run before the first byte reaches the
+destination, and the body stops at the limit while it is streamed.
+
+```csharp
+await using var file = File.Create("label.pdf");
+var download = await client.DownloadLabelToAsync(labelUrl, file);
+Console.WriteLine($"{download.Filename} ({download.MediaType})");
+```
+
+The methods return a `LabelDownload` with the body file name and the declared
+media type. The file name comes from the `Content-Disposition` header, from the
+last path segment of the label URL or from the media type, and it never
+contains a path separator or a control character.
+
+A rejected host or prefix writes nothing. A cap violation or a mid-stream
+failure can leave partial output, so use `DownloadLabelAsync` or
+`DownloadBatchLabelsAsync` when the output must be all-or-nothing. A failure of
+the destination is reported as a `BalikobotException` with
+`BalikobotError.Write`; its `InnerException` holds the destination failure.
 
 ## Tracking webhooks
 
